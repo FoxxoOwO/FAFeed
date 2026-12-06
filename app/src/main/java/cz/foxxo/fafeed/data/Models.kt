@@ -23,6 +23,27 @@ data class FeedItem(
     val isNsfw: Boolean get() = rating == "adult" || rating == "mature"
 }
 
+/**
+ * Fur Affinity serves a "building thumbnail" placeholder from the *final* thumbnail URL
+ * (`https://t.furaffinity.net/<id>@<size>-<uploadEpoch>.jpg`) until the thumbnail finishes
+ * generating, and swaps it silently on the web. The URL never changes, so a plain image cache
+ * would pin the placeholder forever. The `-<epoch>` token in the URL is the submission's upload
+ * time in epoch seconds, which lets us recognise thumbnails that may still be placeholders and
+ * load them fresh instead of caching them.
+ */
+object FaThumb {
+    private val EPOCH_TOKEN = Regex("""-(\d{9,11})\.[A-Za-z0-9]+$""")
+
+    /** How long after upload a thumbnail can still be a "building" placeholder. */
+    private const val PENDING_WINDOW_MS = 12L * 60 * 60 * 1000
+
+    fun mayBePlaceholder(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val epoch = EPOCH_TOKEN.find(url)?.groupValues?.get(1)?.toLongOrNull() ?: return false
+        val ageMs = nowMs - epoch * 1000
+        return ageMs in 0..PENDING_WINDOW_MS
+    }
+}
+
 data class WatchlistPage(val users: List<String>, val nextUrl: String?)
 
 data class FeedPage(

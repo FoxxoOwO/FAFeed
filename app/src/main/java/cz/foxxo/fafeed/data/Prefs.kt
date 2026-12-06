@@ -132,6 +132,11 @@ class Prefs(context: Context) {
             .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
+    /** One-time flag: image cache purged to drop stuck "building thumbnail" placeholders. */
+    var thumbCachePurged: Boolean
+        get() = sp.getBoolean("thumb_cache_purged", false)
+        set(value) = sp.edit().putBoolean("thumb_cache_purged", value).apply()
+
     /** Automatic update check once a day on app start. Enabled by default. */
     var autoUpdate: Boolean
         get() = sp.getBoolean("auto_update", true)
