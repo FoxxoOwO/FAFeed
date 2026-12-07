@@ -27,6 +27,13 @@ class FaApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        // One-time purge: older builds cached FA's "building thumbnail" placeholders under the
+        // final thumbnail URL and kept serving them forever. Drop the whole image cache once so
+        // stuck placeholders disappear; it re-warms quickly while browsing.
+        if (!prefs.thumbCachePurged) {
+            runCatching { cacheDir.resolve(DISK_CACHE_DIR).deleteRecursively() }
+            prefs.thumbCachePurged = true
+        }
         imageClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

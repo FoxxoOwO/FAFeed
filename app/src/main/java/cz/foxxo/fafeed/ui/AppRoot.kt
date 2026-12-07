@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +26,7 @@ import cz.foxxo.fafeed.data.Backup
 import cz.foxxo.fafeed.data.BackupData
 import cz.foxxo.fafeed.data.Prefs
 import cz.foxxo.fafeed.ui.theme.FaTheme
+import kotlinx.coroutines.launch
 
 private enum class Screen { LOGIN, FEED, DETAIL, PROFILE, CHALLENGE, ADD_ACCOUNT }
 
@@ -33,6 +35,9 @@ private data class UiRoute(
     val detailId: Long? = null,
     val profileUser: String? = null,
 )
+
+/** Scroll position to restore when the feed screen comes back from a detail/profile. */
+data class FeedScroll(val index: Int = 0, val offset: Int = 0)
 
 @Composable
 fun AppRoot(
@@ -55,6 +60,29 @@ fun AppRoot(
     var dynamicColor by remember { mutableStateOf(prefs.dynamicColor) }
     // Kept here (not in FeedScreen) so the feed keeps its scroll position while a post is open.
     val feedListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    var feedScroll by rememberSaveable { mutableStateOf<FeedScroll?>(null) }
+    // Kept here (not in ProfileScreen) so the artist gallery keeps its scroll position
+    // while a post is open. Reset to top when a profile is opened fresh.
+    val profileListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val scope = rememberCoroutineScope()
+
+    fun openSubmission(id: Long) {
+        feedScroll = FeedScroll(
+            feedListState.firstVisibleItemIndex,
+            feedListState.firstVisibleItemScrollOffset,
+        )
+        detailId = id
+    }
+
+    fun openProfile(user: String) {
+        feedScroll = FeedScroll(
+            feedListState.firstVisibleItemIndex,
+            feedListState.firstVisibleItemScrollOffset,
+        )
+        scope.launch { profileListState.scrollToItem(0) }
+        detailId = null
+        profileUser = user
+    }
 
     LaunchedEffect(deepLink) {
         val link = deepLink ?: return@LaunchedEffect
@@ -96,6 +124,7 @@ fun AppRoot(
         vm.acknowledgeExpired()
         profileUser = null
         detailId = null
+        feedScroll = null
         loggedIn = true
     }
 
@@ -182,6 +211,7 @@ fun AppRoot(
                     vm.onLoggedIn(cookies, user, userAgent)
                     profileUser = null
                     detailId = null
+                    feedScroll = null
                     loggedIn = true
                 },
             )
@@ -191,10 +221,7 @@ fun AppRoot(
                 DetailScreen(
                     id = current.detailId ?: 0L,
                     onBack = { detailId = null },
-                    onOpenProfile = { user ->
-                        detailId = null
-                        profileUser = user
-                    },
+                    onOpenProfile = { user -> openProfile(user) },
                 )
             }
 
@@ -216,6 +243,7 @@ fun AppRoot(
                 BackHandler { profileUser = null }
                 ProfileScreen(
                     user = current.profileUser.orEmpty(),
+                    listState = profileListState,
                     onBack = { profileUser = null },
                     onOpenSubmission = { detailId = it },
                 )
@@ -238,8 +266,10 @@ fun AppRoot(
                 onAddAccount = { addAccountOpen = true },
                 onExportBackup = ::exportBackup,
                 onImportBackup = ::importBackup,
-                onOpenSubmission = { detailId = it },
-                onOpenProfile = { profileUser = it },
+                onOpenSubmission = { openSubmission(it) },
+                onOpenProfile = { openProfile(it) },
+                scrollRestore = feedScroll,
+                onScrollRestored = { feedScroll = null },
                 onLogout = {
                     if (prefs.user.isNotBlank() && prefs.cookies.isNotBlank()) {
                         accounts.save(AccountCredentials(prefs.user, prefs.cookies, prefs.userAgent))
@@ -254,6 +284,7 @@ fun AppRoot(
                     vm.acknowledgeExpired()
                     profileUser = null
                     detailId = null
+                    feedScroll = null
                     loggedIn = false
                 },
             )

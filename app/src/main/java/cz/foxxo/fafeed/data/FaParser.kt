@@ -17,8 +17,6 @@ object FaParser {
 
     const val BASE = "https://www.furaffinity.net"
 
-    private val THUMB_SIZE = Regex("@\\d{3,4}(?=[-.])")
-
     fun parseFeed(html: String, pageUrl: String): FeedPage {
         val doc = Jsoup.parse(html, pageUrl)
         val loginRequired = doc.title().contains("Login Required", ignoreCase = true)
@@ -65,7 +63,7 @@ object FaParser {
             authorDisplay = authorDisplay.trim(),
             rating = rating,
             type = type,
-            thumbUrl = upscaleThumb(normalizeUrl(rawThumb)),
+            thumbUrl = normalizeUrl(rawThumb),
             width = img.attr("data-width").toFloatOrNull() ?: 0f,
             height = img.attr("data-height").toFloatOrNull() ?: 0f,
         )
@@ -236,9 +234,6 @@ object FaParser {
             else -> "$BASE/$url"
         }
     }
-
-    /** The feed serves 200px thumbnails; the CDN also has 600px variants of the same file. */
-    fun upscaleThumb(url: String): String = url.replace(THUMB_SIZE, "@600")
 
     fun resolve(base: String, href: String): String? = try {
         URI(base).resolve(href.trim()).toString()

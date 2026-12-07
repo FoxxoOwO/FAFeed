@@ -92,7 +92,7 @@ class FaParserTest {
         assertEquals("general", page.items[0].rating)
         assertEquals("adult", page.items[1].rating)
         assertTrue(page.items[1].isNsfw)
-        assertEquals("https://t.furaffinity.net/66792410@600-1792768906.jpg", page.items[0].thumbUrl)
+        assertEquals("https://t.furaffinity.net/66792410@200-1792768906.jpg", page.items[0].thumbUrl)
         assertEquals("FoxxoOwO", page.loggedInUser)
         assertEquals(false, page.loginRequired)
     }
@@ -132,14 +132,15 @@ class FaParserTest {
     }
 
     @Test
-    fun `thumbnail upscale only touches the size marker`() {
+    fun `thumbnail url is kept as FurAffinity sent it`() {
+        val html = """<figure id="sid-66792410" class="r-general t-image">
+            <a href="/view/66792410/"><img src="//t.furaffinity.net/66792410@200-1792768906.jpg" /></a>
+            <figcaption><a href="/user/artist/">artist</a><a href="/view/66792410/">Title</a></figcaption>
+        </figure>"""
+        val item = FaParser.parseFigures(html, FaParser.BASE).first()
         assertEquals(
-            "https://t.furaffinity.net/66792410@600-1792768906.jpg",
-            FaParser.upscaleThumb("https://t.furaffinity.net/66792410@200-1792768906.jpg"),
-        )
-        assertEquals(
-            "https://a.furaffinity.net/foxxoowo.gif",
-            FaParser.upscaleThumb("https://a.furaffinity.net/foxxoowo.gif"),
+            "https://t.furaffinity.net/66792410@200-1792768906.jpg",
+            item.thumbUrl,
         )
     }
 
@@ -153,7 +154,7 @@ class FaParserTest {
         assertTrue("expected a full page of cards, got ${page.items.size}", page.items.size >= 40)
         assertTrue(page.items.all { it.id > 0L })
         assertTrue(page.items.all { it.thumbUrl.startsWith("https://t.furaffinity.net/") })
-        assertTrue(page.items.all { it.thumbUrl.contains("@600-") })
+        assertTrue(page.items.all { it.thumbUrl.contains('@') })
         assertTrue(page.items.all { it.author.isNotBlank() && it.title.isNotBlank() })
         assertTrue("newest first", page.items.first().id > page.items.last().id)
         assertNull(page.loggedInUser)

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -49,6 +51,7 @@ import cz.foxxo.fafeed.data.Prefs
 @Composable
 fun ProfileScreen(
     user: String,
+    listState: LazyListState = rememberLazyListState(),
     onBack: () -> Unit,
     onOpenSubmission: (Long) -> Unit,
 ) {
@@ -134,6 +137,7 @@ fun ProfileScreen(
                 }
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .padding(padding)
                         .fillMaxSize(),

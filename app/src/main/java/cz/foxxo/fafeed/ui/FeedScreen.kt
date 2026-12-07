@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -90,9 +91,14 @@ import androidx.compose.ui.res.stringResource
 import cz.foxxo.fafeed.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import cz.foxxo.fafeed.data.FaThumb
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import cz.foxxo.fafeed.data.AccountCredentials
 import cz.foxxo.fafeed.data.FaParser
@@ -122,6 +128,8 @@ fun FeedScreen(
     onExportBackup: () -> String = { "" },
     onImportBackup: (String) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
+    scrollRestore: FeedScroll? = null,
+    onScrollRestored: () -> Unit = {},
 ) {
     val state = vm.state
     val context = LocalContext.current
@@ -141,6 +149,9 @@ fun FeedScreen(
                         ImageRequest.Builder(appContext)
                             .data(url)
                             .size(360)
+                            // Fresh submissions may still serve the "building thumbnail"
+                            // placeholder from the final URL – never pin it to disk.
+                            .apply { if (FaThumb.mayBePlaceholder(url)) diskCachePolicy(CachePolicy.DISABLED) }
                             .build(),
                     )
                 }
@@ -159,6 +170,19 @@ fun FeedScreen(
     }
 
     LaunchedEffect(Unit) { vm.start() }
+
+    // Returning from a post/profile disposes this screen. AnimatedContent keeps the
+    // LazyListState instance, but the list resets its offset on re-attach, so restore it.
+    LaunchedEffect(Unit) {
+        scrollRestore?.let { saved ->
+            if (saved.index > 0 || saved.offset > 0) {
+                // Wait for the first measured layout, otherwise the scroll is ignored.
+                snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
+                listState.scrollToItem(saved.index, saved.offset)
+            }
+        }
+        onScrollRestored()
+    }
 
     if (settingsOpen) {
         SettingsSheet(
@@ -598,8 +622,17 @@ fun FeedCard(
                     label = "nsfwVeil",
                 )
 
-                AsyncImage(
-                    model = item.thumbUrl,
+                // Thumbnails of fresh submissions can still be the "building thumbnail"
+                // placeholder (FA reuses the final URL once the real thumb is ready), so
+                // those are loaded uncached – otherwise the placeholder sticks forever.
+                val thumbRequest = remember(item.thumbUrl) {
+                    ImageRequest.Builder(context)
+                        .data(item.thumbUrl)
+                        .apply { if (FaThumb.mayBePlaceholder(item.thumbUrl)) diskCachePolicy(CachePolicy.DISABLED) }
+                        .build()
+                }
+                Image(
+                    painter = rememberAsyncImagePainter(thumbRequest, contentScale = ContentScale.Fit),
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
