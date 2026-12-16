@@ -2,20 +2,22 @@ package cz.foxxo.fafeed.ui
 
 import android.app.Application
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cz.foxxo.fafeed.BuildConfig
+import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.R
 import cz.foxxo.fafeed.data.Prefs
 import cz.foxxo.fafeed.data.ReleaseInfo
 import cz.foxxo.fafeed.data.UpdateChecker
 import cz.foxxo.fafeed.data.UpdateRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -27,13 +29,13 @@ data class UpdateState(
     val downloading: Boolean = false,
     val progress: Int = 0,
     val downloaded: File? = null,
-    val error: String? = null,
+    val errorRes: Int? = null,
     /** String resource shown after a manual check. */
     val notice: Int? = null,
 )
 
 class UpdateViewModel(app: Application) : AndroidViewModel(app) {
-    private val prefs = Prefs(app)
+    private val prefs = (app as? FaApp)?.prefs ?: Prefs(app)
     private val repo = UpdateRepository(app)
 
     var state by mutableStateOf(UpdateState())
@@ -57,7 +59,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun check(manual: Boolean) {
         if (state.checking || state.downloading) return
-        state = state.copy(checking = true, error = null, notice = null)
+        state = state.copy(checking = true, errorRes = null, notice = null)
         viewModelScope.launch {
             val release = runCatching { UpdateChecker.latest() }.getOrNull()
             val newer = release != null && UpdateChecker.isNewer(release, BuildConfig.VERSION_NAME)
@@ -87,19 +89,26 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     fun showPrompt() {
         if (state.release != null) {
             prefs.skippedUpdateVersion = ""
-            state = state.copy(prompt = true, error = null)
+            state = state.copy(prompt = true, errorRes = null)
         }
     }
 
     fun download() {
         val release = state.release ?: return
         if (state.downloading) return
-        state = state.copy(downloading = true, progress = 0, error = null)
+        state = state.copy(downloading = true, progress = 0, errorRes = null)
         viewModelScope.launch {
             try {
-                val file = repo.download(release) { progress -> state = state.copy(progress = progress) }
+                val file = repo.download(release) { progress ->
+                    viewModelScope.launch {
+                        if (state.downloading) {
+                            state = state.copy(progress = progress)
+                        }
+                    }
+                }
                 state = state.copy(downloading = false, downloaded = file, progress = 100)
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 // A cancelled download is not an error worth showing.
                 if (t is java.io.IOException && "canceled".equals(t.message, ignoreCase = true)) {
                     state = state.copy(downloading = false, progress = 0)
@@ -107,7 +116,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                     state = state.copy(
                         downloading = false,
                         progress = 0,
-                        error = getApplication<Application>().getString(R.string.update_download_failed),
+                        errorRes = R.string.update_download_failed,
                     )
                 }
             }
@@ -121,7 +130,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismiss() {
         state.release?.let { prefs.skippedUpdateVersion = it.tag }
-        state = state.copy(prompt = false, error = null)
+        state = state.copy(prompt = false, errorRes = null)
     }
 
     fun clearNotice() {
@@ -137,11 +146,11 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                 context.startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"),
+                        "package:${context.packageName}".toUri(),
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             }
-            state = state.copy(error = context.getString(R.string.update_allow_install))
+            state = state.copy(errorRes = R.string.update_allow_install)
             return
         }
         val uri = runCatching {
@@ -150,9 +159,13 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-        prefs.skippedUpdateVersion = ""
-        state = state.copy(prompt = false, downloaded = null, release = null, error = null)
+        val launched = runCatching { context.startActivity(intent) }.isSuccess
+        if (launched) {
+            prefs.skippedUpdateVersion = ""
+            state = state.copy(prompt = false, downloaded = null, release = null, errorRes = null)
+        } else {
+            state = state.copy(errorRes = R.string.update_download_failed)
+        }
     }
 
     fun setAutoUpdate(value: Boolean) {

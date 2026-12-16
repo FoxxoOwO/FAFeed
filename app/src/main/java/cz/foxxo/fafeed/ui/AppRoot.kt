@@ -16,10 +16,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.data.AccountCredentials
 import cz.foxxo.fafeed.data.Accounts
 import cz.foxxo.fafeed.data.Backup
@@ -39,18 +41,28 @@ private data class UiRoute(
 /** Scroll position to restore when the feed screen comes back from a detail/profile. */
 data class FeedScroll(val index: Int = 0, val offset: Int = 0)
 
+private val FeedScrollSaver = listSaver<FeedScroll?, Int>(
+    save = { if (it == null) emptyList() else listOf(it.index, it.offset) },
+    restore = { if (it.size == 2) FeedScroll(it[0], it[1]) else null },
+)
+
 @Composable
 fun AppRoot(
     deepLink: String? = null,
     onDeepLinkHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as? FaApp
     val vm: FeedViewModel = viewModel()
     val updateVm: UpdateViewModel = viewModel()
-    LaunchedEffect(Unit) { updateVm.autoCheckIfDue() }
-    val prefs = remember { Prefs(context) }
-    val accounts = remember { Accounts(context) }
-    accounts.ensureCurrent()
+    val prefs = remember { app?.prefs ?: Prefs(context) }
+    val accounts = remember { app?.accounts ?: Accounts(context) }
+    var accountList by remember { mutableStateOf(accounts.list()) }
+    LaunchedEffect(Unit) {
+        updateVm.autoCheckIfDue()
+        accounts.ensureCurrent()
+        accountList = accounts.list()
+    }
     var loggedIn by remember { mutableStateOf(prefs.cookies.isNotBlank()) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var profileUser by rememberSaveable { mutableStateOf<String?>(null) }
@@ -60,7 +72,7 @@ fun AppRoot(
     var dynamicColor by remember { mutableStateOf(prefs.dynamicColor) }
     // Kept here (not in FeedScreen) so the feed keeps its scroll position while a post is open.
     val feedListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    var feedScroll by rememberSaveable { mutableStateOf<FeedScroll?>(null) }
+    var feedScroll by rememberSaveable(stateSaver = FeedScrollSaver) { mutableStateOf(null) }
     // Kept here (not in ProfileScreen) so the artist gallery keeps its scroll position
     // while a post is open. Reset to top when a profile is opened fresh.
     val profileListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
@@ -110,7 +122,7 @@ fun AppRoot(
         }
         prefs.cookies = target.cookies
         prefs.user = target.user
-        if (target.userAgent.isNotBlank()) prefs.userAgent = target.userAgent
+        prefs.userAgent = target.userAgent
         accounts.active = target.user
         val snapshot = accounts.snapshot(user)
         if (snapshot != null) {
@@ -122,6 +134,7 @@ fun AppRoot(
             vm.onLoggedIn(target.cookies, target.user, target.userAgent)
         }
         vm.acknowledgeExpired()
+        accountList = accounts.list()
         profileUser = null
         detailId = null
         feedScroll = null
@@ -138,24 +151,27 @@ fun AppRoot(
             dynamicColor = prefs.dynamicColor,
             watchUsers = vm.followedUsers(),
             mutedUsers = prefs.mutedUsers,
-            accountNames = accounts.list().map { it.user },
+            accountNames = accountList.map { it.user },
             downloadTreeUri = prefs.downloadTreeUri,
             downloadTreeName = prefs.downloadTreeName,
         ),
     )
 
-    fun importBackup(json: String) {
-        val data = Backup.parse(json) ?: return
+    fun importBackup(json: String): Boolean {
+        val data = Backup.parse(json) ?: return false
         vm.applyBackup(data)
         lang = prefs.lang
         theme = prefs.theme
         dynamicColor = prefs.dynamicColor
+        return true
     }
 
     fun removeAccount(user: String) {
+        val wasActive = accounts.active.equals(user, ignoreCase = true)
         accounts.remove(user)
-        if (accounts.active.equals(user, ignoreCase = true) || accounts.active.isBlank()) {
-            val next = accounts.list().firstOrNull()
+        accountList = accounts.list()
+        if (wasActive || accounts.active.isBlank()) {
+            val next = accountList.firstOrNull()
             // Don't let switchAccount() save the removed account again.
             prefs.cookies = ""
             prefs.user = ""
@@ -207,6 +223,7 @@ fun AppRoot(
                 onLoggedIn = { cookies, user, userAgent ->
                     accounts.save(AccountCredentials(user, cookies, userAgent))
                     accounts.active = user
+                    accountList = accounts.list()
                     vm.acknowledgeExpired()
                     vm.onLoggedIn(cookies, user, userAgent)
                     profileUser = null
@@ -222,12 +239,15 @@ fun AppRoot(
                     id = current.detailId ?: 0L,
                     onBack = { detailId = null },
                     onOpenProfile = { user -> openProfile(user) },
+                    onBlocked = { vm.markBlocked() },
+                    onSessionExpired = { vm.markSessionExpired() },
                 )
             }
 
             Screen.ADD_ACCOUNT -> LoginScreen(
                 onLoggedIn = { cookies, user, userAgent ->
                     accounts.save(AccountCredentials(user, cookies, userAgent))
+                    accountList = accounts.list()
                     addAccountOpen = false
                     switchAccount(user)
                 },
@@ -246,6 +266,8 @@ fun AppRoot(
                     listState = profileListState,
                     onBack = { profileUser = null },
                     onOpenSubmission = { detailId = it },
+                    onBlocked = { vm.markBlocked() },
+                    onSessionExpired = { vm.markSessionExpired() },
                 )
             }
 
@@ -259,11 +281,22 @@ fun AppRoot(
                 onSetTheme = { prefs.theme = it; theme = it },
                 dynamicColor = dynamicColor,
                 onSetDynamicColor = { prefs.dynamicColor = it; dynamicColor = it },
-                accounts = accounts.list(),
+                accounts = accountList,
                 activeAccount = accounts.active,
                 onSwitchAccount = { switchAccount(it) },
                 onRemoveAccount = { removeAccount(it) },
-                onAddAccount = { addAccountOpen = true },
+                onAddAccount = {
+                    if (prefs.user.isNotBlank() && prefs.cookies.isNotBlank()) {
+                        accounts.save(AccountCredentials(prefs.user, prefs.cookies, prefs.userAgent))
+                        accounts.saveSnapshot(prefs.user, prefs.snapshot())
+                        accountList = accounts.list()
+                    }
+                    runCatching {
+                        CookieManager.getInstance().removeAllCookies(null)
+                        CookieManager.getInstance().flush()
+                    }
+                    addAccountOpen = true
+                },
                 onExportBackup = ::exportBackup,
                 onImportBackup = ::importBackup,
                 onOpenSubmission = { openSubmission(it) },
@@ -274,6 +307,7 @@ fun AppRoot(
                     if (prefs.user.isNotBlank() && prefs.cookies.isNotBlank()) {
                         accounts.save(AccountCredentials(prefs.user, prefs.cookies, prefs.userAgent))
                         accounts.saveSnapshot(prefs.user, prefs.snapshot())
+                        accountList = accounts.list()
                     }
                     accounts.active = ""
                     runCatching {

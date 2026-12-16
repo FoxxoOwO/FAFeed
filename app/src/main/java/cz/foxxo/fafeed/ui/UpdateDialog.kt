@@ -20,7 +20,7 @@ import cz.foxxo.fafeed.R
 @Composable
 fun UpdateDialog(vm: UpdateViewModel) {
     val state = vm.state
-    if (!state.prompt && !state.downloading && state.downloaded == null && state.error == null) return
+    if (!state.prompt && !state.downloading && state.downloaded == null && state.errorRes == null) return
 
     AlertDialog(
         onDismissRequest = { if (!state.downloading) vm.dismiss() },
@@ -62,9 +62,9 @@ fun UpdateDialog(vm: UpdateViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (state.error != null) {
+                state.errorRes?.let { errRes ->
                     Spacer(Modifier.height(10.dp))
-                    Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(errRes), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

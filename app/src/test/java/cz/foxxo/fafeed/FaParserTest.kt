@@ -124,6 +124,7 @@ class FaParserTest {
         assertEquals("1,234", detail.views)
         assertEquals("789", detail.favorites)
         assertEquals("56", detail.comments)
+        assertEquals("general", detail.rating)
         assertEquals(listOf("bear", "plush"), detail.tags)
         assertEquals("https://d.furaffinity.net/download/x/1792768906.jpg", detail.downloadUrl)
         assertTrue(detail.description.startsWith("First line"))
@@ -201,5 +202,38 @@ class FaParserTest {
         val page = FaParser.parseFeed("<html><body></body></html>", "https://www.furaffinity.net/")
         assertNull(page.nextUrl)
         assertNotNull(page.items)
+    }
+
+    @Test
+    fun `watchlist page 2 picks next instead of previous`() {
+        val html = """
+            <html><head><title>Fur Affinity</title></head><body>
+            <div class="section-body watch-list">
+              <div class="watch-list-items"><a href="/user/alice/">Alice</a></div>
+            </div>
+            <div class="mini-nav">
+              <a href="/watchlist/by/foxxoowo/1/">Previous</a>
+              <a href="/watchlist/by/foxxoowo/3/">Next</a>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        val page = FaParser.parseWatchlist(html, "https://www.furaffinity.net/watchlist/by/foxxoowo/2/")
+
+        assertEquals(listOf("alice"), page.users)
+        assertEquals("https://www.furaffinity.net/watchlist/by/foxxoowo/3/", page.nextUrl)
+    }
+
+    @Test
+    fun `submission rating is normalized to lowercase`() {
+        val html = submissionHtml.replace("<div>General</div><div>Rating</div>", "<div>Adult</div><div>Rating</div>")
+        val detail = FaParser.parseSubmission(html, "https://www.furaffinity.net/view/66792410/")
+        assertEquals("adult", detail.rating)
+    }
+
+    @Test
+    fun `normalizeUrl upgrades cleartext http to https`() {
+        assertEquals("https://d.furaffinity.net/art/x.jpg", FaParser.normalizeUrl("http://d.furaffinity.net/art/x.jpg"))
+        assertEquals("https://t.furaffinity.net/x.jpg", FaParser.normalizeUrl("//t.furaffinity.net/x.jpg"))
     }
 }

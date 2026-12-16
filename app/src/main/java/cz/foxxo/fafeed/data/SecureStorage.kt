@@ -2,6 +2,7 @@ package cz.foxxo.fafeed.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -16,18 +17,28 @@ class SecureStorage(context: Context) {
     private val plain = app.getSharedPreferences("fafeed", Context.MODE_PRIVATE)
 
     private val encrypted: SharedPreferences? = try {
+        createEncrypted()
+    } catch (_: Throwable) {
+        // Corrupted keystore/encrypted file (e.g. after device restore): reset and retry once.
+        runCatching { app.deleteSharedPreferences(SECURE_PREFS_NAME) }
+        try {
+            createEncrypted()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun createEncrypted(): SharedPreferences {
         val masterKey = MasterKey.Builder(app)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        EncryptedSharedPreferences.create(
+        return EncryptedSharedPreferences.create(
             app,
-            "fafeed_secure",
+            SECURE_PREFS_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
         )
-    } catch (_: Throwable) {
-        null
     }
 
     fun read(key: String): String? {
@@ -42,10 +53,10 @@ class SecureStorage(context: Context) {
 
     fun write(key: String, value: String?) {
         if (encrypted != null) {
-            encrypted.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
-            plain.edit().remove(key).apply()
+            encrypted.edit { if (value == null) remove(key) else putString(key, value) }
+            plain.edit { remove(key) }
         } else {
-            plain.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+            plain.edit { if (value == null) remove(key) else putString(key, value) }
         }
     }
 
@@ -60,6 +71,7 @@ class SecureStorage(context: Context) {
         set(value) = write(KEY_ACCOUNTS, value.ifBlank { null })
 
     private companion object {
+        const val SECURE_PREFS_NAME = "fafeed_secure"
         const val KEY_COOKIES = "cookies"
         const val KEY_ACCOUNTS = "accounts"
     }

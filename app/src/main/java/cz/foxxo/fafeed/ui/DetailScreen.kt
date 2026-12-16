@@ -40,12 +40,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,40 +56,73 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import android.widget.Toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
+import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.R
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import cz.foxxo.fafeed.data.FaAuthException
+import cz.foxxo.fafeed.data.FaBlockedException
 import cz.foxxo.fafeed.data.FaClient
 import cz.foxxo.fafeed.data.Prefs
 import cz.foxxo.fafeed.data.SubmissionDetail
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(id: Long, onBack: () -> Unit, onOpenProfile: (String) -> Unit = {}) {
+fun DetailScreen(
+    id: Long,
+    onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onBlocked: () -> Unit = {},
+    onSessionExpired: () -> Unit = {},
+) {
     val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
-    val client = remember { FaClient(userAgentProvider = { prefs.effectiveUserAgent }) { prefs.cookies } }
-    val loadFailedMsg = stringResource(R.string.load_failed)
+    val app = context.applicationContext as? FaApp
+    val prefs = remember { app?.prefs ?: Prefs(context) }
+    val client = remember { app?.faClient ?: FaClient(userAgentProvider = { prefs.effectiveUserAgent }) { prefs.cookies } }
+    val resources = LocalResources.current
 
     var detail by remember(id) { mutableStateOf<SubmissionDetail?>(null) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var loading by remember(id) { mutableStateOf(true) }
+    var reloadKey by remember(id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(id) {
+    LaunchedEffect(id, reloadKey) {
         loading = true
-        runCatching { client.submission(id) }
-            .onSuccess { detail = it }
-            .onFailure { error = it.message ?: loadFailedMsg }
-        loading = false
+        error = null
+        try {
+            detail = client.submission(id)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            when (t) {
+                is FaAuthException -> {
+                    error = resources.getString(R.string.session_expired)
+                    onSessionExpired()
+                }
+                is FaBlockedException -> {
+                    error = resources.getString(R.string.sync_blocked)
+                    onBlocked()
+                }
+                else -> {
+                    error = t.message ?: resources.getString(R.string.load_failed)
+                }
+            }
+        } finally {
+            loading = false
+        }
     }
 
     Scaffold(
@@ -142,18 +177,23 @@ fun DetailScreen(id: Long, onBack: () -> Unit, onOpenProfile: (String) -> Unit =
                         .padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        error ?: stringResource(R.string.detail_error),
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            error ?: stringResource(R.string.detail_error),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = { reloadKey++ }) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
                 }
 
                 else -> DetailContent(
                     detail = detail!!,
-                    cookies = prefs.cookies,
+                    prefs = prefs,
                     client = client,
-                    downloadTreeUri = prefs.downloadTreeUri,
                     onOpenProfile = onOpenProfile,
                     modifier = Modifier.padding(padding),
                 )
@@ -166,19 +206,20 @@ fun DetailScreen(id: Long, onBack: () -> Unit, onOpenProfile: (String) -> Unit =
 @Composable
 private fun DetailContent(
     detail: SubmissionDetail,
-    cookies: String,
+    prefs: Prefs,
     client: FaClient,
-    downloadTreeUri: String,
     onOpenProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
+    val resources = LocalResources.current
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     val scope = rememberCoroutineScope()
     var saving by remember(detail.id) { mutableStateOf(false) }
     var zoomOpen by remember(detail.id) { mutableStateOf(false) }
+    val downloadTarget = detail.downloadUrl?.takeIf { it.isNotBlank() } ?: detail.imageUrl
 
-    if (zoomOpen) {
+    if (zoomOpen && detail.imageUrl.isNotBlank()) {
         ZoomableImageDialog(
             url = detail.imageUrl,
             contentDescription = detail.title,
@@ -191,39 +232,41 @@ private fun DetailContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable { zoomOpen = true },
-        ) {
-            AsyncImage(
-                model = detail.imageUrl,
-                contentDescription = detail.title,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
+        if (detail.imageUrl.isNotBlank()) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { zoomOpen = true },
             ) {
-                Icon(
-                    Icons.Rounded.ZoomIn,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
+                AsyncImage(
+                    model = detail.imageUrl,
+                    contentDescription = detail.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    stringResource(R.string.zoom_in),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.ZoomIn,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        stringResource(R.string.zoom_in),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
 
@@ -258,7 +301,7 @@ private fun DetailContent(
                     )
                     detail.dateEpoch?.let { epoch ->
                         Text(
-                            formatDate(epoch),
+                            formatDate(epoch, locale),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -279,36 +322,36 @@ private fun DetailContent(
 
             val downloadFailedMsg = stringResource(R.string.download_failed)
             val savingToDownloadsMsg = stringResource(R.string.downloading_to_downloads)
-            val savedPrefix = stringResource(R.string.saved_as, "")
+            val treeUri = prefs.downloadTreeUri
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
-                        if (saving) return@Button
+                        if (saving || downloadTarget.isBlank()) return@Button
                         saving = true
                         scope.launch {
                             val ok = saveImage(
                                 context = context,
                                 client = client,
-                                url = detail.imageUrl,
-                                cookies = cookies,
+                                url = downloadTarget,
+                                cookies = prefs.cookies,
                                 userAgent = prefs.effectiveUserAgent,
-                                treeUri = downloadTreeUri,
+                                treeUri = treeUri,
                                 fallbackName = "fa_${detail.id}.jpg",
                             )
                             saving = false
                             val message = when {
                                 !ok -> downloadFailedMsg
-                                downloadTreeUri.isBlank() -> savingToDownloadsMsg
+                                treeUri.isBlank() -> savingToDownloadsMsg
                                 else -> {
-                                    val label = fileNameFor(detail.imageUrl, "fa_${detail.id}.jpg")
-                                    savedPrefix + label
+                                    val label = fileNameFor(downloadTarget, "fa_${detail.id}.jpg")
+                                    resources.getString(R.string.saved_as, label)
                                 }
                             }
                             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                         }
                     },
-                    enabled = !saving,
+                    enabled = !saving && downloadTarget.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) {
                     if (saving) {
@@ -379,10 +422,7 @@ private fun Stat(label: String, value: String) {
     }
 }
 
-private val dateFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("d. M. yyyy HH:mm")
-
-private fun formatDate(epochSeconds: Long): String =
+private fun formatDate(epochSeconds: Long, locale: Locale): String =
     Instant.ofEpochSecond(epochSeconds)
         .atZone(ZoneId.systemDefault())
-        .format(dateFormatter)
+        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))

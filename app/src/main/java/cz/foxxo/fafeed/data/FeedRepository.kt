@@ -1,5 +1,6 @@
 package cz.foxxo.fafeed.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,7 +30,7 @@ class FeedRepository(
         val now = System.currentTimeMillis()
         var users = store.loadUsers()
         if (users.isEmpty() || now - store.usersFetchedAt > USERS_TTL_MS) {
-            val fetched = runCatching { fetchWatchlist() }.getOrElse { throw it }
+            val fetched = fetchWatchlist()
             if (fetched.isNotEmpty()) {
                 users = fetched
                 store.saveUsers(users)
@@ -43,7 +44,9 @@ class FeedRepository(
 
         // Fast lane: only exists until the user clears/prunes their notifications.
         runCatching { client.feed(FEED_URL) }
-            .onFailure { if (it is FaAuthException || it is FaBlockedException) throw it }
+            .onFailure {
+                if (it is CancellationException || it is FaAuthException || it is FaBlockedException) throw it
+            }
             .getOrNull()
             ?.let { page ->
                 if (page.loginRequired) throw FaAuthException()
@@ -64,7 +67,9 @@ class FeedRepository(
                     val previous = scans[user]
                     val outcome = runCatching { scanUser(user, previous) }
                     outcome.exceptionOrNull()?.let { error ->
-                        if (error is FaAuthException || error is FaBlockedException) throw error
+                        if (error is CancellationException || error is FaAuthException || error is FaBlockedException) {
+                            throw error
+                        }
                         errors.incrementAndGet()
                     }
                     onProgress(done.incrementAndGet(), selection.size)
@@ -79,7 +84,7 @@ class FeedRepository(
             scans[user] = outcome.scan
         }
 
-        val merged = FeedMerge.merge(known.values + incoming, emptyList(), LIMIT)
+        val merged = FeedMerge.merge(known.values, incoming, LIMIT)
         store.saveItems(merged)
         store.saveScans(scans)
         store.lastSyncAt = System.currentTimeMillis()
@@ -88,7 +93,7 @@ class FeedRepository(
         store.scanIndex = if (users.isEmpty()) 0 else (index + selection.size) % users.size
 
         SyncResult(
-            added = incoming.count { it.id !in known },
+            added = incoming.asSequence().map { it.id }.distinct().count { it !in known },
             scannedUsers = selection.size - errors.get(),
             totalUsers = users.size,
             errors = errors.get(),

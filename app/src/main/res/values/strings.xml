@@ -19,7 +19,10 @@
     <string name="search_no_results">No loaded posts match your search. Filters only apply to posts already loaded.</string>
     <string name="search_clear">Clear filters</string>
     <string name="search_result_count">Showing %1$d of %2$d</string>
-    <string name="new_posts_count">%1$d new posts</string>
+    <plurals name="new_posts_count">
+        <item quantity="one">%1$d new post</item>
+        <item quantity="other">%1$d new posts</item>
+    </plurals>
     <string name="new_badge">NEW</string>
     <plurals name="feed_end">
         <item quantity="one">End of feed • %1$d post from %2$d followed</item>
@@ -51,7 +54,10 @@
     <string name="close">Close</string>
 
     <!-- Author profile -->
-    <string name="profile_count">%1$d submissions</string>
+    <plurals name="profile_count">
+        <item quantity="one">%1$d submission</item>
+        <item quantity="other">%1$d submissions</item>
+    </plurals>
     <string name="profile_empty">No submissions found for this account.</string>
     <string name="profile_end">End of gallery</string>
     <string name="load_more">Load older submissions</string>
@@ -115,6 +121,14 @@
     <string name="backup_hint">Export or restore preferences, watchlist and hidden authors. Passwords and cookies are never included.</string>
     <string name="backup_export">Export</string>
     <string name="backup_import">Import</string>
+    <string name="backup_exported">Backup exported</string>
+    <string name="backup_export_failed">Couldn\'t export backup</string>
+    <string name="backup_imported">Backup restored</string>
+    <string name="backup_import_failed">Invalid or unreadable backup file</string>
+    <string name="confirm_logout_title">Sign out?</string>
+    <string name="confirm_logout_body">Your saved feed cache for this session will be cleared.</string>
+    <string name="confirm_remove_account_title">Remove @%1$s?</string>
+    <string name="confirm_remove_account_body">Saved credentials and cached feed for this account will be removed from this device.</string>
     <!-- Updates -->
     <string name="updates_section">Updates</string>
     <string name="current_version">Version %1$s</string>
@@ -155,5 +169,4 @@
     <string name="session_expired">Your FurAffinity session expired. Sign in again.</string>
     <string name="sync_blocked">FurAffinity blocked the request (Cloudflare). Sign in again to pass the check, or try in a moment.</string>
     <string name="sync_failed">Sync failed: %1$s</string>
-    <string name="empty_response">Empty response</string>
 </resources>

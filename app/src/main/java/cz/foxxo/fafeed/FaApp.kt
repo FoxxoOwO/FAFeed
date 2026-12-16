@@ -9,15 +9,31 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
+import cz.foxxo.fafeed.data.Accounts
+import cz.foxxo.fafeed.data.FaClient
 import cz.foxxo.fafeed.data.FaParser
 import cz.foxxo.fafeed.data.Prefs
+import cz.foxxo.fafeed.data.SecureStorage
+import cz.foxxo.fafeed.data.isFurAffinityHost
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toPath
 import java.util.concurrent.TimeUnit
 
 class FaApp : Application(), SingletonImageLoader.Factory {
 
+    lateinit var secureStorage: SecureStorage
+        private set
+
     lateinit var prefs: Prefs
+        private set
+
+    lateinit var accounts: Accounts
+        private set
+
+    lateinit var baseHttpClient: OkHttpClient
+        private set
+
+    lateinit var faClient: FaClient
         private set
 
     /** Disk cache for thumbnails / images, so scrolling back never re-downloads. */
@@ -26,7 +42,18 @@ class FaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        prefs = Prefs(this)
+        secureStorage = SecureStorage(this)
+        prefs = Prefs(this, secureStorage)
+        accounts = Accounts(prefs, secureStorage)
+        baseHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+        faClient = FaClient(
+            baseClient = baseHttpClient,
+            userAgentProvider = { prefs.effectiveUserAgent },
+            cookiesProvider = { prefs.cookies },
+        )
         // One-time purge: older builds cached FA's "building thumbnail" placeholders under the
         // final thumbnail URL and kept serving them forever. Drop the whole image cache once so
         // stuck placeholders disappear; it re-warms quickly while browsing.
@@ -34,15 +61,21 @@ class FaApp : Application(), SingletonImageLoader.Factory {
             runCatching { cacheDir.resolve(DISK_CACHE_DIR).deleteRecursively() }
             prefs.thumbCachePurged = true
         }
-        imageClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
-                val builder = chain.request().newBuilder()
+        imageClient = baseHttpClient.newBuilder()
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val builder = req.newBuilder()
                     .header("User-Agent", prefs.effectiveUserAgent)
-                    .header("Referer", FaParser.BASE + "/")
-                if (prefs.cookies.isNotBlank()) {
-                    builder.header("Cookie", prefs.cookies)
+                if (isFurAffinityHost(req.url.host)) {
+                    builder.header("Referer", FaParser.BASE + "/")
+                    if (prefs.cookies.isNotBlank()) {
+                        builder.header("Cookie", prefs.cookies)
+                    } else {
+                        builder.removeHeader("Cookie")
+                    }
+                } else {
+                    builder.removeHeader("Cookie")
+                    builder.removeHeader("Referer")
                 }
                 chain.proceed(builder.build())
             }

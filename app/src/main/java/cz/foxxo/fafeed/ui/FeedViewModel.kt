@@ -1,12 +1,13 @@
 package cz.foxxo.fafeed.ui
 
-import cz.foxxo.fafeed.R
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import cz.foxxo.fafeed.FaApp
+import cz.foxxo.fafeed.R
 import cz.foxxo.fafeed.data.BackupData
 import cz.foxxo.fafeed.data.FaAuthException
 import cz.foxxo.fafeed.data.FaBlockedException
@@ -17,6 +18,8 @@ import cz.foxxo.fafeed.data.FeedRepository
 import cz.foxxo.fafeed.data.FeedStore
 import cz.foxxo.fafeed.data.Prefs
 import cz.foxxo.fafeed.data.SyncMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Accepts "@Name", "name/" or a profile URL ending and stores a canonical lowercase name. */
@@ -34,7 +37,8 @@ data class FeedState(
     val refreshing: Boolean = false,
     val progressDone: Int = 0,
     val progressTotal: Int = 0,
-    val error: String? = null,
+    val errorRes: Int? = null,
+    val errorArg: String? = null,
     val user: String = "",
     val safeOnly: Boolean = false,
     val blurNsfw: Boolean = true,
@@ -50,8 +54,8 @@ data class FeedState(
     /** Ids of posts added since the last time the user marked the feed as read. */
     val newIds: Set<Long> = emptySet(),
 ) {
-    private val shown: List<FeedItem>
-        get() = items.filter { item ->
+    private val shown: List<FeedItem> by lazy(LazyThreadSafetyMode.NONE) {
+        items.filter { item ->
             val matchesSafe = !safeOnly || !item.isNsfw
             val matchesMute = mutedUsers.none { it.equals(item.author, ignoreCase = true) }
             val matchesRating = rating.isBlank() || item.rating.equals(rating, ignoreCase = true)
@@ -61,6 +65,7 @@ data class FeedState(
                 item.authorDisplay.contains(query, ignoreCase = true)
             matchesSafe && matchesMute && matchesRating && matchesQuery
         }
+    }
 
     val visibleItems: List<FeedItem> get() = shown.take(visibleCount)
     val hasMore: Boolean get() = shown.size > visibleItems.size
@@ -69,9 +74,10 @@ data class FeedState(
 
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val prefs = Prefs(app)
+    private val faApp = app as? FaApp
+    private val prefs = faApp?.prefs ?: Prefs(app)
     private val store = FeedStore(prefs)
-    private val client = FaClient(userAgentProvider = { prefs.effectiveUserAgent }) { prefs.cookies }
+    private val client = faApp?.faClient ?: FaClient(userAgentProvider = { prefs.effectiveUserAgent }) { prefs.cookies }
     private val repository = FeedRepository(client, store) { prefs.user }
     private var unreadBaseline = prefs.unreadBaselineId
     private var readIds = prefs.readIds.filter { it > unreadBaseline }.toSet()
@@ -108,6 +114,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     private var started = false
     private var syncing = false
+    private var syncJob: Job? = null
 
     fun start() {
         if (started) return
@@ -126,15 +133,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(
             loading = firstRun,
             refreshing = !firstRun,
-            error = null,
+            errorRes = null,
+            errorArg = null,
             progressDone = 0,
             progressTotal = 0,
         )
-        viewModelScope.launch {
+        val launched = viewModelScope.launch {
             try {
                 val result = repository.sync(if (full || firstRun) SyncMode.FULL else SyncMode.QUICK) { done, total ->
                     viewModelScope.launch {
-                        if (total > 0 && (done == 0 || done == total || done % 4 == 0)) {
+                        if (syncJob == coroutineContext[Job] && total > 0 && (done == 0 || done == total || done % 4 == 0)) {
                             state = state.copy(progressDone = done, progressTotal = total)
                         }
                     }
@@ -150,25 +158,34 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     newIds = loaded.filter { it.id > unreadBaseline && it.id !in readIds }.map { it.id }.toSet(),
                     loading = false,
                     refreshing = false,
-                    error = null,
+                    errorRes = null,
+                    errorArg = null,
                     followedCount = result.totalUsers,
                     lastSyncAt = store.lastSyncAt,
                     addedLastSync = result.added,
                     progressDone = result.scannedUsers,
                     progressTotal = result.totalUsers,
                 )
+            } catch (_: CancellationException) {
+                // Account switch or logout cancelled this sync; avoid overwriting new state.
             } catch (t: Throwable) {
                 if (t is FaAuthException) sessionExpired = true
                 if (t is FaBlockedException) blocked = true
+                val (res, arg) = errorInfo(t)
                 state = state.copy(
                     loading = false,
                     refreshing = false,
-                    error = humanError(t),
+                    errorRes = res,
+                    errorArg = arg,
                 )
             } finally {
-                syncing = false
+                if (syncJob === coroutineContext[Job]) {
+                    syncing = false
+                    syncJob = null
+                }
             }
         }
+        syncJob = launched
     }
 
     fun syncAll() = refresh(full = true)
@@ -176,6 +193,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun followedUsers(): List<String> = store.loadUsers()
 
     fun clearAccountData() {
+        syncJob?.cancel()
+        syncJob = null
+        syncing = false
         prefs.cachedFeed = ""
         prefs.watchUsers = ""
         prefs.scanState = ""
@@ -188,6 +208,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Reloads a different account's snapshot without losing the stored feed. */
     fun reloadFromStore() {
+        syncJob?.cancel()
+        syncJob = null
+        syncing = false
         unreadBaseline = prefs.unreadBaselineId
         readIds = prefs.readIds.filter { it > unreadBaseline }.toSet()
         val items = store.loadItems()
@@ -206,7 +229,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             newIds = items.filter { it.id > unreadBaseline && it.id !in readIds }.map { it.id }.toSet(),
         )
         started = false
-        syncing = false
     }
 
     /** Restores preferences and the watchlist from a backup; sessions are not restored. */
@@ -217,8 +239,17 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         prefs.theme = data.theme
         prefs.dynamicColor = data.dynamicColor
         prefs.mutedUsers = data.mutedUsers
-        prefs.downloadTreeUri = data.downloadTreeUri
-        prefs.downloadTreeName = data.downloadTreeName
+        val hasTreePermission = data.downloadTreeUri.isNotBlank() &&
+            getApplication<Application>().contentResolver.persistedUriPermissions.any {
+                it.uri.toString() == data.downloadTreeUri && it.isWritePermission
+            }
+        if (hasTreePermission) {
+            prefs.downloadTreeUri = data.downloadTreeUri
+            prefs.downloadTreeName = data.downloadTreeName
+        } else {
+            prefs.downloadTreeUri = ""
+            prefs.downloadTreeName = ""
+        }
         store.saveUsers(data.watchUsers)
         state = state.copy(
             safeOnly = data.safeOnly,
@@ -284,14 +315,24 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        syncJob?.cancel()
+        syncJob = null
+        syncing = false
         prefs.clearSession()
         unreadBaseline = 0L
         readIds = emptySet()
         state = FeedState(mutedUsers = prefs.mutedUsers)
         started = false
-        syncing = false
         sessionExpired = true
         blocked = false
+    }
+
+    fun markSessionExpired() {
+        sessionExpired = true
+    }
+
+    fun markBlocked() {
+        blocked = true
     }
 
     fun acknowledgeExpired() {
@@ -312,6 +353,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onLoggedIn(cookies: String, user: String, userAgent: String) {
+        syncJob?.cancel()
+        syncJob = null
+        syncing = false
         prefs.cookies = cookies
         prefs.user = user
         if (userAgent.isNotBlank()) prefs.userAgent = userAgent
@@ -329,13 +373,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         start()
     }
 
-    private fun humanError(t: Throwable): String {
-        val res = getApplication<Application>().resources
-        return when (t) {
-            is FaAuthException -> res.getString(R.string.session_expired)
-            is FaBlockedException -> res.getString(R.string.sync_blocked)
-            else -> res.getString(R.string.sync_failed, t.message ?: t::class.simpleName ?: "")
-        }
+    private fun errorInfo(t: Throwable): Pair<Int, String?> = when (t) {
+        is FaAuthException -> R.string.session_expired to null
+        is FaBlockedException -> R.string.sync_blocked to null
+        else -> R.string.sync_failed to (t.message ?: t::class.simpleName ?: "")
     }
 
     companion object {

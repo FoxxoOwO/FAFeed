@@ -3,18 +3,40 @@ package cz.foxxo.fafeed.ui
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Environment
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import cz.foxxo.fafeed.data.FA_USER_AGENT
 import cz.foxxo.fafeed.data.FaClient
 import cz.foxxo.fafeed.data.FaParser
+import cz.foxxo.fafeed.data.isFurAffinityHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 fun openInBrowser(context: Context, url: String) {
+    val uri = runCatching { url.toUri() }.getOrNull() ?: return
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return
+
+    val probeIntent = Intent(Intent.ACTION_VIEW, "https://example.com".toUri())
+    val pm = context.packageManager
+    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+    }
+    val externalBrowser = resolved
+        .mapNotNull { it.activityInfo?.packageName }
+        .firstOrNull { it != context.packageName }
+
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            if (externalBrowser != null) setPackage(externalBrowser)
+        }
+        context.startActivity(intent)
     }
 }
 
@@ -42,13 +64,16 @@ suspend fun saveImage(
     val fileName = fileNameFor(url, fallbackName)
 
     if (treeUri.isBlank()) {
-        val request = DownloadManager.Request(Uri.parse(url))
+        val uri = runCatching { url.toUri() }.getOrNull() ?: return false
+        val request = DownloadManager.Request(uri)
             .setTitle(fileName)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "FAFeed/$fileName")
             .addRequestHeader("User-Agent", userAgent.ifBlank { FA_USER_AGENT })
-            .addRequestHeader("Referer", FaParser.BASE + "/")
-        if (cookies.isNotBlank()) request.addRequestHeader("Cookie", cookies)
+        if (isFurAffinityHost(uri.host.orEmpty())) {
+            request.addRequestHeader("Referer", FaParser.BASE + "/")
+            if (cookies.isNotBlank()) request.addRequestHeader("Cookie", cookies)
+        }
         return runCatching {
             (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
             true
@@ -57,8 +82,7 @@ suspend fun saveImage(
 
     return withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = client.getBytes(url)
-            val tree = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+            val tree = DocumentFile.fromTreeUri(context, treeUri.toUri())
                 ?: return@runCatching false
             val baseName = fileName.substringBeforeLast('.', fileName)
             val mime = when (fileName.substringAfterLast('.', "").lowercase()) {
@@ -69,9 +93,16 @@ suspend fun saveImage(
             }
             tree.findFile(fileName)?.delete()
             val file = tree.createFile(mime, baseName) ?: return@runCatching false
-            context.contentResolver.openOutputStream(file.uri)?.use { it.write(bytes) }
-                ?: return@runCatching false
-            true
+            var ok = false
+            try {
+                context.contentResolver.openOutputStream(file.uri)?.use { out ->
+                    client.downloadTo(url, out)
+                    ok = true
+                }
+            } finally {
+                if (!ok) runCatching { file.delete() }
+            }
+            ok
         }.getOrDefault(false)
     }
 }

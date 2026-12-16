@@ -126,7 +126,7 @@ fun FeedScreen(
     onRemoveAccount: (String) -> Unit = {},
     onAddAccount: () -> Unit = {},
     onExportBackup: () -> String = { "" },
-    onImportBackup: (String) -> Unit = {},
+    onImportBackup: (String) -> Boolean = { false },
     listState: LazyListState = rememberLazyListState(),
     scrollRestore: FeedScroll? = null,
     onScrollRestored: () -> Unit = {},
@@ -138,22 +138,24 @@ fun FeedScreen(
     // Warm the disk cache a few cards ahead so scrolling never waits on the network.
     val appContext = LocalContext.current.applicationContext
     val prefetched = remember { mutableSetOf<String>() }
-    LaunchedEffect(state.visibleItems.size, listState.firstVisibleItemIndex) {
-        val loader = SingletonImageLoader.get(appContext)
-        val from = listState.firstVisibleItemIndex.coerceAtLeast(0)
-        state.visibleItems.drop(from).take(12).forEach { item ->
-            val url = item.thumbUrl
-            if (url.isNotBlank() && prefetched.add(url)) {
-                runCatching {
-                    loader.enqueue(
-                        ImageRequest.Builder(appContext)
-                            .data(url)
-                            .size(360)
-                            // Fresh submissions may still serve the "building thumbnail"
-                            // placeholder from the final URL – never pin it to disk.
-                            .apply { if (FaThumb.mayBePlaceholder(url)) diskCachePolicy(CachePolicy.DISABLED) }
-                            .build(),
-                    )
+    LaunchedEffect(state.visibleItems) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { from ->
+            val loader = SingletonImageLoader.get(appContext)
+            val start = from.coerceAtLeast(0)
+            state.visibleItems.drop(start).take(12).forEach { item ->
+                val url = item.thumbUrl
+                if (url.isNotBlank() && prefetched.add(url)) {
+                    runCatching {
+                        loader.enqueue(
+                            ImageRequest.Builder(appContext)
+                                .data(url)
+                                .size(360)
+                                // Fresh submissions may still serve the "building thumbnail"
+                                // placeholder from the final URL – never pin it to disk.
+                                .apply { if (FaThumb.mayBePlaceholder(url)) diskCachePolicy(CachePolicy.DISABLED) }
+                                .build(),
+                        )
+                    }
                 }
             }
         }
@@ -283,8 +285,9 @@ fun FeedScreen(
                                     state.progressTotal,
                                 )
 
-                                state.newIds.isNotEmpty() -> stringResource(
-                                    R.string.new_posts_count,
+                                state.newIds.isNotEmpty() -> pluralStringResource(
+                                    R.plurals.new_posts_count,
+                                    state.newIds.size,
                                     state.newIds.size,
                                 )
 
@@ -384,6 +387,10 @@ fun FeedScreen(
             if (shouldLoadMore && state.hasMore) vm.loadMore()
         }
 
+        val errorText = state.errorRes?.let { res ->
+            if (state.errorArg != null) stringResource(res, state.errorArg) else stringResource(res)
+        }
+
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = { vm.refresh() },
@@ -398,7 +405,7 @@ fun FeedScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             if (filtering) stringResource(R.string.search_no_results)
-                            else state.error ?: if (state.followedCount > 0) {
+                            else errorText ?: if (state.followedCount > 0) {
                                 pluralStringResource(
                                     R.plurals.empty_following,
                                     state.followedCount,
@@ -433,10 +440,10 @@ fun FeedScreen(
                     contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.error != null) {
+                    if (errorText != null) {
                         item(key = "error") {
                             Text(
-                                state.error,
+                                errorText,
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center,
@@ -511,13 +518,13 @@ private fun CenterBox(content: @Composable () -> Unit) {
 fun FeedCard(
     item: FeedItem,
     blurNsfw: Boolean,
-    isNew: Boolean = false,
     onOpen: () -> Unit,
-    onOpenProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    isNew: Boolean = false,
+    onOpenProfile: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    var revealed by remember(item.id) { mutableStateOf(!item.isNsfw || !blurNsfw) }
+    var revealed by remember(item.id, blurNsfw) { mutableStateOf(!item.isNsfw || !blurNsfw) }
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

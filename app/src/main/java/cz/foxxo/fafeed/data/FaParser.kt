@@ -51,7 +51,7 @@ object FaParser {
 
         val title = titleEl?.attr("title")?.takeIf { it.isNotBlank() } ?: titleEl?.text().orEmpty()
         val author = authorEl?.attr("href")
-            ?.removePrefix("/user/")
+            ?.substringAfter("/user/", "")
             ?.trim('/')
             .orEmpty()
         val authorDisplay = authorEl?.text()?.takeIf { it.isNotBlank() } ?: author
@@ -96,11 +96,14 @@ object FaParser {
             }
         }
 
-        val next = doc.selectFirst("div.mini-nav a[href*=/watchlist/], a[href*=/watchlist/by/][rel=next]")
+        val next = doc.selectFirst("a[href*=/watchlist/by/][rel=next], div.mini-nav a[rel=next]")
             ?.attr("href")
             ?.let { resolve(pageUrl, it) }
-            ?: doc.select("a[href*=/watchlist/by/]")
-                .firstOrNull { it.text().contains("next", ignoreCase = true) }
+            ?: doc.select("div.mini-nav a[href*=/watchlist/], a[href*=/watchlist/by/]")
+                .firstOrNull {
+                    val t = it.text().trim().lowercase()
+                    t.contains("next") || t.startsWith(">")
+                }
                 ?.attr("href")
                 ?.let { resolve(pageUrl, it) }
 
@@ -153,12 +156,14 @@ object FaParser {
             .map { it.text().trim() }
             .filter { it.isNotEmpty() }
 
-        val rating = stats.entries.firstOrNull { it.key.startsWith("rating") }?.value
+        val rating = (stats.entries.firstOrNull { it.key.startsWith("rating") }?.value
             ?: doc.selectFirst("div#submission_page[class^=page-content-type]")
                 ?.classNames()
                 ?.firstOrNull { it.contains("type", ignoreCase = true) }
                 ?.substringAfterLast('-')
-                .orEmpty()
+                .orEmpty())
+            .trim()
+            .lowercase()
 
         val downloadUrl = doc.select("#submission-options a")
             .firstOrNull { it.text().trim().equals("download", ignoreCase = true) }
@@ -218,11 +223,15 @@ object FaParser {
     }
 
     /** Classic layout / msg pages use "Next 48" style links inside #submission-list. */
-    private fun findLegacyNext(doc: Document, pageUrl: String): String? =
-        doc.select("a[href]")
-            .firstOrNull { it.text().contains("next", ignoreCase = true) }
-            ?.attr("href")
-            ?.let { resolve(pageUrl, it) }
+    private fun findLegacyNext(doc: Document, pageUrl: String): String? {
+        for (a in doc.select("a[href]")) {
+            val text = a.text().trim().lowercase()
+            if (!text.startsWith("next")) continue
+            val absolute = resolve(pageUrl, a.attr("href")) ?: continue
+            if (absolute.startsWith(BASE) && !absolute.contains("/login")) return absolute
+        }
+        return null
+    }
 
     fun normalizeUrl(raw: String): String {
         val url = raw.trim()
@@ -230,7 +239,8 @@ object FaParser {
             url.isBlank() -> ""
             url.startsWith("//") -> "https:$url"
             url.startsWith("/") -> BASE + url
-            url.startsWith("http") -> url
+            url.startsWith("http://", ignoreCase = true) -> "https://" + url.substring(7)
+            url.startsWith("https://", ignoreCase = true) -> url
             else -> "$BASE/$url"
         }
     }

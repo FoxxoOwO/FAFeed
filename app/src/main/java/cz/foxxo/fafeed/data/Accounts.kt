@@ -10,9 +10,14 @@ data class AccountCredentials(
 )
 
 /** Several FA logins, stored encrypted. The feed cache itself is rebuilt on switch. */
-class Accounts(context: Context) {
-    private val secure = SecureStorage(context)
-    private val prefs = Prefs(context)
+class Accounts(
+    private val prefs: Prefs,
+    private val secure: SecureStorage,
+) {
+    constructor(context: Context) : this(
+        Prefs(context),
+        SecureStorage(context),
+    )
 
     private fun all(): MutableMap<String, AccountCredentials> {
         val result = linkedMapOf<String, AccountCredentials>()

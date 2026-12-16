@@ -19,7 +19,12 @@
     <string name="search_no_results">Žádné načtené příspěvky neodpovídají hledání. Filtry platí jen pro už načtené příspěvky.</string>
     <string name="search_clear">Vymazat filtry</string>
     <string name="search_result_count">Zobrazeno %1$d z %2$d</string>
-    <string name="new_posts_count">%1$d nových příspěvků</string>
+    <plurals name="new_posts_count">
+        <item quantity="one">%1$d nový příspěvek</item>
+        <item quantity="few">%1$d nové příspěvky</item>
+        <item quantity="many">%1$d nových příspěvků</item>
+        <item quantity="other">%1$d nových příspěvků</item>
+    </plurals>
     <string name="new_badge">NOVÉ</string>
     <plurals name="feed_end">
         <item quantity="one">Konec feedu • %1$d příspěvek od %2$d sledovaných</item>
@@ -55,7 +60,12 @@
     <string name="close">Zavřít</string>
 
     <!-- Profil autora -->
-    <string name="profile_count">%1$d příspěvků</string>
+    <plurals name="profile_count">
+        <item quantity="one">%1$d příspěvek</item>
+        <item quantity="few">%1$d příspěvky</item>
+        <item quantity="many">%1$d příspěvků</item>
+        <item quantity="other">%1$d příspěvků</item>
+    </plurals>
     <string name="profile_empty">U tohoto účtu se nenašly žádné příspěvky.</string>
     <string name="profile_end">Konec galerie</string>
     <string name="load_more">Načíst starší příspěvky</string>
@@ -89,7 +99,7 @@
     <string name="signed_in_as">Přihlášen jako @%1$s</string>
     <string name="not_signed_in">Nepřihlášeno</string>
     <string name="hide_nsfw">Skrýt NSFW</string>
-    <string name="hide_nsfw_subtitle">V feedu nebudou maturity ani adult příspěvky</string>
+    <string name="hide_nsfw_subtitle">Ve feedu nebudou mature ani adult příspěvky</string>
     <string name="blur_nsfw">Rozmazat NSFW náhledy</string>
     <string name="blur_nsfw_subtitle">Obsah se zobrazí až po klepnutí</string>
     <string name="muted_users">Skrytí autoři</string>
@@ -121,6 +131,14 @@
     <string name="backup_hint">Export nebo obnovení nastavení, watchlistu a skrytých autorů. Hesla a cookies se nikdy neukládají.</string>
     <string name="backup_export">Exportovat</string>
     <string name="backup_import">Importovat</string>
+    <string name="backup_exported">Záloha exportována</string>
+    <string name="backup_export_failed">Zálohu se nepodařilo exportovat</string>
+    <string name="backup_imported">Záloha obnovena</string>
+    <string name="backup_import_failed">Neplatný nebo nečitelný soubor zálohy</string>
+    <string name="confirm_logout_title">Odhlásit se?</string>
+    <string name="confirm_logout_body">Uložená mezipaměť feedu pro tuto relaci bude vymazána.</string>
+    <string name="confirm_remove_account_title">Odebrat @%1$s?</string>
+    <string name="confirm_remove_account_body">Uložené přihlášení a mezipaměť feedu tohoto účtu budou ze zařízení odstraněny.</string>
     <!-- Aktualizace -->
     <string name="updates_section">Aktualizace</string>
     <string name="current_version">Verze %1$s</string>
@@ -161,5 +179,4 @@
     <string name="session_expired">Přihlášení na FurAffinity vypršelo. Přihlas se znovu.</string>
     <string name="sync_blocked">FurAffinity žádost zablokovalo (Cloudflare). Přihlas se znovu, aby ověření prošlo, nebo to zkus za chvíli.</string>
     <string name="sync_failed">Synchronizace selhala: %1$s</string>
-    <string name="empty_response">Prázdná odpověď</string>
 </resources>

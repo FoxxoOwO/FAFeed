@@ -1,6 +1,7 @@
 package cz.foxxo.fafeed.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.R
 import cz.foxxo.fafeed.data.FA_USER_AGENT
 import cz.foxxo.fafeed.data.FaBlockedException
@@ -63,6 +65,7 @@ fun LoginScreen(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
 
     val notYetMsg = stringResource(R.string.login_not_yet)
@@ -94,8 +97,9 @@ fun LoginScreen(
         message = null
         scope.launch {
             val agent = webView?.settings?.userAgentString.orEmpty().ifBlank { FA_USER_AGENT }
+            val baseClient = (context.applicationContext as? FaApp)?.baseHttpClient
             try {
-                val user = FaClient(userAgentProvider = { agent }) { cookies }.verify(cookies)
+                val user = FaClient(baseClient = baseClient, userAgentProvider = { agent }) { cookies }.verify(cookies)
                 if (user != null) {
                     accept(cookies, user)
                 } else {
@@ -140,10 +144,11 @@ fun LoginScreen(
         }
     }
 
-    BackHandler(enabled = webView?.canGoBack() == true) {
+    BackHandler(enabled = canGoBack) {
         webView?.goBack()
+        canGoBack = webView?.canGoBack() == true
     }
-    BackHandler(enabled = webView?.canGoBack() != true && onCancel != null) {
+    BackHandler(enabled = !canGoBack && onCancel != null) {
         onCancel?.invoke()
     }
 
@@ -205,15 +210,28 @@ fun LoginScreen(
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         // Whatever UA this WebView reports is the one OkHttp will send afterwards.
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                canGoBack = view.canGoBack()
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                canGoBack = view.canGoBack()
+                            }
+
                             override fun onPageFinished(view: WebView, url: String) {
                                 super.onPageFinished(view, url)
                                 webView = view
+                                canGoBack = view.canGoBack()
                                 if (busy || checking) return
                                 checking = true
                                 view.evaluateJavascript(FA_DOM_PROBE) { raw ->
@@ -237,9 +255,7 @@ fun LoginScreen(
                                 request: WebResourceRequest,
                             ): Boolean {
                                 val scheme = request.url.scheme.orEmpty().lowercase()
-                                if (scheme == "http" || scheme == "https") return false
-                                runCatching { openInBrowser(context, request.url.toString()) }
-                                return true
+                                return scheme != "http" && scheme != "https"
                             }
 
                             override fun onReceivedError(

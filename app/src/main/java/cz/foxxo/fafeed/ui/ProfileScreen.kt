@@ -40,10 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.R
 import cz.foxxo.fafeed.data.Prefs
 
@@ -54,13 +56,26 @@ fun ProfileScreen(
     listState: LazyListState = rememberLazyListState(),
     onBack: () -> Unit,
     onOpenSubmission: (Long) -> Unit,
+    onBlocked: () -> Unit = {},
+    onSessionExpired: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
+    val prefs = remember { (context.applicationContext as? FaApp)?.prefs ?: Prefs(context) }
     val vm: ProfileViewModel = viewModel()
     val state = vm.state
+    val safeOnly = prefs.safeOnly
+    val blurNsfw = prefs.blurNsfw
+    val visibleItems = remember(state.items, safeOnly) {
+        if (safeOnly) state.items.filter { !it.isNsfw } else state.items
+    }
 
     LaunchedEffect(user) { vm.load(user) }
+    LaunchedEffect(state.blocked) {
+        if (state.blocked) onBlocked()
+    }
+    LaunchedEffect(state.authExpired) {
+        if (state.authExpired) onSessionExpired()
+    }
 
     Scaffold(
         topBar = {
@@ -79,9 +94,9 @@ fun ProfileScreen(
                 title = {
                     Column {
                         Text("@$user", style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                        if (state.items.isNotEmpty()) {
+                        if (visibleItems.isNotEmpty()) {
                             Text(
-                                stringResource(R.string.profile_count, state.items.size),
+                                pluralStringResource(R.plurals.profile_count, visibleItems.size, visibleItems.size),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -99,10 +114,11 @@ fun ProfileScreen(
             )
         },
     ) { padding ->
+        val errorText = state.errorRes?.let { stringResource(it) } ?: state.errorMessage
         AnimatedContent(
             targetState = when {
                 state.loading -> "loading"
-                state.items.isEmpty() -> "error"
+                visibleItems.isEmpty() -> "error"
                 else -> "content"
             },
             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
@@ -125,7 +141,7 @@ fun ProfileScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            state.error ?: stringResource(R.string.profile_empty),
+                            errorText ?: stringResource(R.string.profile_empty),
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -144,10 +160,10 @@ fun ProfileScreen(
                     contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(state.items, key = { it.id }) { item ->
+                    items(visibleItems, key = { it.id }) { item ->
                         FeedCard(
                             item = item,
-                            blurNsfw = prefs.blurNsfw,
+                            blurNsfw = blurNsfw,
                             onOpen = { onOpenSubmission(item.id) },
                             modifier = Modifier.animateItem(),
                         )
@@ -172,14 +188,14 @@ fun ProfileScreen(
                                     )
                                 }
 
-                                state.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                errorText != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        state.error.orEmpty(),
+                                        errorText,
                                         color = MaterialTheme.colorScheme.error,
                                         style = MaterialTheme.typography.bodySmall,
                                         textAlign = TextAlign.Center,
                                     )
-                                    TextButton(onClick = { vm.retry() }) {
+                                    TextButton(onClick = { vm.retryLoadMore() }) {
                                         Text(stringResource(R.string.retry))
                                     }
                                 }

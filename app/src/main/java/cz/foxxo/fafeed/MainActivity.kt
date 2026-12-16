@@ -16,7 +16,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        deepLink = intent.data?.toString()
+        if (savedInstanceState == null) {
+            deepLink = intent.data?.toString()
+        }
         setContent {
             AppRoot(
                 deepLink = deepLink,
@@ -27,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         deepLink = intent.data?.toString()
     }
 }

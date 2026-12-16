@@ -2,6 +2,7 @@ package cz.foxxo.fafeed.ui
 
 import android.content.Intent
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -38,13 +40,17 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -53,6 +59,10 @@ import cz.foxxo.fafeed.R
 import cz.foxxo.fafeed.data.AccountCredentials
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import cz.foxxo.fafeed.FaApp
 import cz.foxxo.fafeed.data.FaParser
@@ -88,19 +98,24 @@ fun SettingsSheet(
     onRemoveAccount: (String) -> Unit = {},
     onAddAccount: () -> Unit = {},
     onExportBackup: () -> String = { "" },
-    onImportBackup: (String) -> Unit = {},
+    onImportBackup: (String) -> Boolean = { false },
 ) {
     val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
+    val resources = LocalResources.current
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val app = context.applicationContext as? FaApp
+    val prefs = remember { app?.prefs ?: Prefs(context) }
     var folderName by remember { mutableStateOf(prefs.downloadTreeName) }
+    var hasCustomFolder by remember { mutableStateOf(prefs.downloadTreeUri.isNotBlank()) }
     var autoUpdate by remember { mutableStateOf(prefs.autoUpdate) }
     var muteInput by remember { mutableStateOf("") }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmRemoveUser by remember { mutableStateOf<String?>(null) }
 
     val selectedFolderLabel = stringResource(R.string.selected_folder)
-    val app = context.applicationContext as? FaApp
     val scope = rememberCoroutineScope()
-    var cacheBytes by remember { mutableStateOf(-1L) }
-    var cacheRefresh by remember { mutableStateOf(0) }
+    var cacheBytes by remember { mutableLongStateOf(-1L) }
+    var cacheRefresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(cacheRefresh) {
         cacheBytes = withContext(Dispatchers.IO) { app?.imageDiskCache?.size ?: 0L }
     }
@@ -109,20 +124,38 @@ fun SettingsSheet(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(onExportBackup().toByteArray(Charsets.UTF_8))
+        scope.launch {
+            val payload = onExportBackup()
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
             }
+            val msg = resources.getString(if (ok) R.string.backup_exported else R.string.backup_export_failed)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
     val backupImport = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                onImportBackup(input.readBytes().toString(Charsets.UTF_8))
+        scope.launch {
+            val json = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.readBytes().toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
             }
+            val ok = json != null && onImportBackup(json)
+            if (ok) {
+                folderName = prefs.downloadTreeName
+                hasCustomFolder = prefs.downloadTreeUri.isNotBlank()
+            }
+            val msg = resources.getString(if (ok) R.string.backup_imported else R.string.backup_import_failed)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -140,7 +173,55 @@ fun SettingsSheet(
             prefs.downloadTreeUri = uri.toString()
             prefs.downloadTreeName = name
             folderName = name
+            hasCustomFolder = true
         }
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text(stringResource(R.string.confirm_logout_title)) },
+            text = { Text(stringResource(R.string.confirm_logout_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLogout = false
+                        onDismiss()
+                        onLogout()
+                    },
+                ) {
+                    Text(stringResource(R.string.log_out), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
+    }
+
+    confirmRemoveUser?.let { userToRemove ->
+        AlertDialog(
+            onDismissRequest = { confirmRemoveUser = null },
+            title = { Text(stringResource(R.string.confirm_remove_account_title, userToRemove)) },
+            text = { Text(stringResource(R.string.confirm_remove_account_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoveUser = null
+                        onRemoveAccount(userToRemove)
+                    },
+                ) {
+                    Text(stringResource(R.string.account_remove), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveUser = null }) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
     }
 
     ModalBottomSheet(
@@ -192,7 +273,7 @@ fun SettingsSheet(
                             Text(stringResource(R.string.account_switch))
                         }
                     }
-                    TextButton(onClick = { onRemoveAccount(account.user) }) {
+                    TextButton(onClick = { confirmRemoveUser = account.user }) {
                         Text(stringResource(R.string.account_remove))
                     }
                 }
@@ -329,6 +410,7 @@ fun SettingsSheet(
                     },
                 ),
                 checked = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                 onChange = onSetDynamicColor,
             )
 
@@ -341,9 +423,12 @@ fun SettingsSheet(
             val syncedSuffix = if (state.lastSyncAt > 0) {
                 stringResource(
                     R.string.synced_at,
-                    java.time.Instant.ofEpochMilli(state.lastSyncAt)
-                        .atZone(java.time.ZoneId.systemDefault())
-                        .format(java.time.format.DateTimeFormatter.ofPattern("d. M. HH:mm")),
+                    Instant.ofEpochMilli(state.lastSyncAt)
+                        .atZone(ZoneId.systemDefault())
+                        .format(
+                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.SHORT)
+                                .withLocale(locale),
+                        ),
                 )
             } else ""
             Text(
@@ -392,11 +477,12 @@ fun SettingsSheet(
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.choose_folder))
                 }
-                if (prefs.downloadTreeUri.isNotBlank()) {
+                if (hasCustomFolder) {
                     TextButton(onClick = {
                         prefs.downloadTreeUri = ""
                         prefs.downloadTreeName = ""
                         folderName = ""
+                        hasCustomFolder = false
                     }) {
                         Text(stringResource(R.string.default_option))
                     }
@@ -513,10 +599,7 @@ fun SettingsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onLogout()
-                    }
+                    .clickable { confirmLogout = true }
                     .padding(vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -543,6 +626,7 @@ private fun SettingSwitch(
     subtitle: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -558,7 +642,7 @@ private fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 

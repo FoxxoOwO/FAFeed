@@ -81,7 +81,7 @@ object UpdateChecker {
             size = asset.optLong("size")
             break
         }
-        if (apkUrl.isBlank()) return null
+        if (apkUrl.isBlank() || !apkUrl.startsWith("https://", ignoreCase = true)) return null
         return ReleaseInfo(
             tag = tag,
             version = version,
