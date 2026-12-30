@@ -6,6 +6,13 @@ the Android app.
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-30
+
+### Fixed
+- Watchlist sync progress never updating (stuck at `0/0`) because the callback compared the wrong coroutine `Job`.
+- Slow new-post loading: notifications now load in parallel with gallery scans, results are merged into the feed as each author finishes, and scan parallelism was raised from 6 to 10.
+- Low-resolution thumbnails: settled posts now request FurAffinity's 600px CDN variant instead of the 200px feed thumbnail, while fresh uploads keep the 200px image during the placeholder window so "building thumbnail" never gets pinned.
+
 ### Added
 - Per-account feed snapshots: switching accounts restores the previous feed immediately
   and only re-syncs when its data is stale.

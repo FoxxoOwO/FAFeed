@@ -115,6 +115,7 @@
         <item quantity="other">%1$d sledovaných</item>
     </plurals>
     <string name="synced_at">• sync %1$s</string>
+    <string name="syncing">Synchronizuji…</string>
     <string name="syncing_progress">Synchronizuji %1$d/%2$d…</string>
     <string name="sync_all">Synchronizovat celý watchlist</string>
     <string name="sync_all_hint">Běžná synchronizace prochází watchlist po dávkách, tohle projde všechny najednou.</string>

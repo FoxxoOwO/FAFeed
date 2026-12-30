@@ -33,14 +33,27 @@ data class FeedItem(
  */
 object FaThumb {
     private val EPOCH_TOKEN = Regex("""-(\d{9,11})\.[A-Za-z0-9]+$""")
+    private val SIZE_TOKEN = Regex("""@\d{3,4}(?=[-.])""")
 
     /** How long after upload a thumbnail can still be a "building" placeholder. */
     private const val PENDING_WINDOW_MS = 12L * 60 * 60 * 1000
+    private const val HIGH_RES_SIZE = "@600"
 
     fun mayBePlaceholder(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val epoch = EPOCH_TOKEN.find(url)?.groupValues?.get(1)?.toLongOrNull() ?: return false
         val ageMs = nowMs - epoch * 1000
         return ageMs in 0..PENDING_WINDOW_MS
+    }
+
+    /**
+     * FurAffinity's feed markup embeds 200px thumbnails, but the CDN can serve the same
+     * image at 600px once generated. Fresh uploads keep the eager 200px variant until the
+     * placeholder window passes, so we neither pin a "building thumbnail" nor stay blurry.
+     */
+    fun highRes(url: String, nowMs: Long = System.currentTimeMillis()): String {
+        if (!url.startsWith("https://t.furaffinity.net/")) return url
+        if (EPOCH_TOKEN.find(url) == null || mayBePlaceholder(url, nowMs)) return url
+        return SIZE_TOKEN.replaceFirst(url, HIGH_RES_SIZE)
     }
 }
 

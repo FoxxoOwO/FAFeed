@@ -143,16 +143,21 @@ fun FeedScreen(
             val loader = SingletonImageLoader.get(appContext)
             val start = from.coerceAtLeast(0)
             state.visibleItems.drop(start).take(12).forEach { item ->
-                val url = item.thumbUrl
+                val url = FaThumb.highRes(item.thumbUrl)
                 if (url.isNotBlank() && prefetched.add(url)) {
                     runCatching {
                         loader.enqueue(
                             ImageRequest.Builder(appContext)
                                 .data(url)
-                                .size(360)
+                                .size(600)
                                 // Fresh submissions may still serve the "building thumbnail"
-                                // placeholder from the final URL – never pin it to disk.
-                                .apply { if (FaThumb.mayBePlaceholder(url)) diskCachePolicy(CachePolicy.DISABLED) }
+                                // placeholder from the final URL – never pin it to any cache.
+                                .apply {
+                                    if (FaThumb.mayBePlaceholder(url)) {
+                                        diskCachePolicy(CachePolicy.DISABLED)
+                                        memoryCachePolicy(CachePolicy.DISABLED)
+                                    }
+                                }
                                 .build(),
                         )
                     }
@@ -277,13 +282,15 @@ fun FeedScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                             )
-                            val syncing = state.refreshing && state.progressTotal > 0
+                            val syncing = state.refreshing
                             val subtitle = when {
-                                syncing -> stringResource(
+                                syncing && state.progressTotal > 0 -> stringResource(
                                     R.string.syncing_progress,
                                     state.progressDone,
                                     state.progressTotal,
                                 )
+
+                                syncing -> stringResource(R.string.syncing)
 
                                 state.newIds.isNotEmpty() -> pluralStringResource(
                                     R.plurals.new_posts_count,
@@ -632,10 +639,17 @@ fun FeedCard(
                 // Thumbnails of fresh submissions can still be the "building thumbnail"
                 // placeholder (FA reuses the final URL once the real thumb is ready), so
                 // those are loaded uncached – otherwise the placeholder sticks forever.
-                val thumbRequest = remember(item.thumbUrl) {
+                val thumbUrl = FaThumb.highRes(item.thumbUrl)
+                val thumbRequest = remember(thumbUrl) {
                     ImageRequest.Builder(context)
-                        .data(item.thumbUrl)
-                        .apply { if (FaThumb.mayBePlaceholder(item.thumbUrl)) diskCachePolicy(CachePolicy.DISABLED) }
+                        .data(thumbUrl)
+                        .size(600)
+                        .apply {
+                            if (FaThumb.mayBePlaceholder(thumbUrl)) {
+                                diskCachePolicy(CachePolicy.DISABLED)
+                                memoryCachePolicy(CachePolicy.DISABLED)
+                            }
+                        }
                         .build()
                 }
                 Image(

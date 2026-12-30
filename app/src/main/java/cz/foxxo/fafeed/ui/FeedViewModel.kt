@@ -19,6 +19,7 @@ import cz.foxxo.fafeed.data.FeedStore
 import cz.foxxo.fafeed.data.Prefs
 import cz.foxxo.fafeed.data.SyncMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -138,15 +139,38 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             progressDone = 0,
             progressTotal = 0,
         )
-        val launched = viewModelScope.launch {
+        val launched = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val thisJob = coroutineContext[Job]
             try {
-                val result = repository.sync(if (full || firstRun) SyncMode.FULL else SyncMode.QUICK) { done, total ->
-                    viewModelScope.launch {
-                        if (syncJob == coroutineContext[Job] && total > 0 && (done == 0 || done == total || done % 4 == 0)) {
-                            state = state.copy(progressDone = done, progressTotal = total)
+                val result = repository.sync(
+                    mode = if (full || firstRun) SyncMode.FULL else SyncMode.QUICK,
+                    onProgress = { done, total ->
+                        if (total > 0) {
+                            viewModelScope.launch {
+                                if (syncJob === thisJob && (state.loading || state.refreshing)) {
+                                    state = state.copy(progressDone = done, progressTotal = total)
+                                }
+                            }
                         }
-                    }
-                }
+                    },
+                    onItems = { items ->
+                        viewModelScope.launch {
+                            if (syncJob === thisJob && (state.loading || state.refreshing)) {
+                                val baseline = unreadBaseline
+                                state = state.copy(
+                                    items = items,
+                                    newIds = if (baseline == 0L) {
+                                        state.newIds
+                                    } else {
+                                        items.filter { it.id > baseline && it.id !in readIds }
+                                            .map { it.id }
+                                            .toSet()
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
                 val loaded = store.loadItems()
                 if (unreadBaseline == 0L) {
                     unreadBaseline = FeedMerge.newestId(loaded)
@@ -179,13 +203,14 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     errorArg = arg,
                 )
             } finally {
-                if (syncJob === coroutineContext[Job]) {
+                if (syncJob === thisJob) {
                     syncing = false
                     syncJob = null
                 }
             }
         }
         syncJob = launched
+        launched.start()
     }
 
     fun syncAll() = refresh(full = true)

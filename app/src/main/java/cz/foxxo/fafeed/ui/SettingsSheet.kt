@@ -442,7 +442,11 @@ fun SettingsSheet(
             )
             if (state.refreshing) {
                 Text(
-                    stringResource(R.string.syncing_progress, state.progressDone, state.progressTotal),
+                    if (state.progressTotal > 0) {
+                        stringResource(R.string.syncing_progress, state.progressDone, state.progressTotal)
+                    } else {
+                        stringResource(R.string.syncing)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )

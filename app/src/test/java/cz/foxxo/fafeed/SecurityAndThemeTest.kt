@@ -36,6 +36,30 @@ class SecurityAndThemeTest {
     }
 
     @Test
+    fun `FaThumb upgrades settled thumbnails to 600px but keeps fresh ones at 200px`() {
+        val nowMs = 1_800_000_000_000L
+        val recentEpoch = (nowMs / 1000L) - 3600L
+        val oldEpoch = (nowMs / 1000L) - 48L * 3600L
+
+        assertEquals(
+            "https://t.furaffinity.net/123@600-$oldEpoch.jpg",
+            FaThumb.highRes("https://t.furaffinity.net/123@200-$oldEpoch.jpg", nowMs),
+        )
+        assertEquals(
+            "https://t.furaffinity.net/123@200-$recentEpoch.jpg",
+            FaThumb.highRes("https://t.furaffinity.net/123@200-$recentEpoch.jpg", nowMs),
+        )
+        assertEquals(
+            "https://a.furaffinity.net/avatar@200.gif",
+            FaThumb.highRes("https://a.furaffinity.net/avatar@200.gif", nowMs),
+        )
+        assertEquals(
+            "https://t.furaffinity.net/123@200.jpg",
+            FaThumb.highRes("https://t.furaffinity.net/123@200.jpg", nowMs),
+        )
+    }
+
+    @Test
     fun `rating color and label handle mixed case from detail pages`() {
         assertEquals(RatingAdult, ratingColor("Adult"))
         assertEquals("ADULT", ratingLabel("Adult"))
